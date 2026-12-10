@@ -1,18 +1,62 @@
-# iOS 12 TMDB Player & Resolver (Render Web Service)
+# Trailer Render Worker
 
-Paste any TMDB link (e.g., `https://www.themoviedb.org/movie/68721`), TMDB ID (`68721`), or IMDb ID (`tt1300854`) to look up the title, extract direct `.m3u8`/`.mp4` streams for iOS 12's native `<video>` player when available, and switch between multiple embed servers (`VidSrc.pm`, `VidSrc.to`, `AutoEmbed`, `VidFast`, `VidLink`, `VidSrc.sh`).
+A tiny headless-browser service that loads a trailer page in a real, modern
+Chromium, clicks play the same way the iOS app's injected JS does, and hands
+back the resolved video stream URL — so iOS 12's old WebKit never has to run
+the trailer host's own page JS.
 
-## Deploy to Render
-1. Push `package.json`, `server.js`, and `README.md` to the root of a GitHub repository.
-2. Create a new **Web Service** on Render connected to that repo:
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Health Check Path:** `/health`
-3. Optional Environment Variable:
-   - `RESOLVER_API`: If you host a custom JSON stream extractor API, set this to e.g. `https://your-extractor.onrender.com/api/{type}/{id}/{season}/{episode}` so the player automatically extracts `.m3u8` streams into iOS 12's native `<video>` player first.
+## Deploying on Render
 
-## Test URLs on Your iPad
-- Open `https://YOUR-SERVICE.onrender.com/` and paste a TMDB link or tap **Try Iron Man 3 (68721)**.
-- Or pass a TMDB link/ID straight in the URL:
-  - Movie: `https://YOUR-SERVICE.onrender.com/?tmdb=https://www.themoviedb.org/movie/68721`
-  - TV Episode: `https://YOUR-SERVICE.onrender.com/?tmdb=https://www.themoviedb.org/tv/1399&season=1&episode=1`
+1. Push this folder to a GitHub repo.
+2. On Render: **New > Web Service**, connect the repo. Render will read
+   `render.yaml` automatically (Node env, `npm install` as build command,
+   `npm start` as start command). Free plan is fine for testing.
+3. First deploy will take a couple minutes longer than usual — Playwright
+   downloads a Chromium binary as part of `npm install` (see
+   `postinstall` in `package.json`).
+4. Once live, you'll get a URL like `https://your-service.onrender.com`.
+
+## Testing from iOS 12 Safari
+
+Open this directly in Safari on the iOS 12 device:
+
+```
+https://your-service.onrender.com/trailer?url=<the trailer page URL, URL-encoded>
+```
+
+Example:
+
+```
+https://your-service.onrender.com/trailer?url=https%3A%2F%2Fexample-trailer-host.com%2Fembed%2F12345
+```
+
+It returns a minimal HTML page with `<video autoplay controls>` pointed at
+the resolved stream. If it can't find a playable stream within ~20 seconds,
+it returns an error page saying so (including whatever raw src it did see,
+to help debug).
+
+## Using it as JSON instead (for later, once wiring into the app)
+
+```
+GET /resolve?url=<trailer page URL>
+```
+
+Returns:
+
+```json
+{ "ok": true, "streamUrl": "https://.../playlist.m3u8", "playing": true }
+```
+
+## Notes / things to tune once you see real results
+
+- `MAX_WAIT_MS` (currently 20s) — raise if slower trailer hosts need more time
+  to start playback.
+- The play-button selector list (`SEL` in `server.js`) is copied from the
+  native app's `Trailer.swift` script. If a given trailer host uses a button
+  class that isn't in the list, add it there.
+- Network sniffing (`.m3u8`/`.mp4` regex) is a backup for cases where the
+  `<video>` element's `currentSrc` is a `blob:` URL (common with
+  MSE-based players) — a blob URL only exists in that browser's memory and
+  is useless to hand to iOS, so the sniffed network request is used instead.
+- This never touches or needs your Supabase RPC / API keys — you resolve the
+  trailer-host URL yourself and pass it in as `?url=`.
